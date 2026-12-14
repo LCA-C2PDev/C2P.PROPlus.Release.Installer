@@ -17,6 +17,11 @@ permissions: {}
 jobs:
   windows:
     if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        scenario: ${{ fromJSON(inputs.asset == '0' && '["Baseline"]' || '["Fresh","Cancel","Upgrade","Repair","NewerApp","NewerUpdater","Uninstall","Locked","Redirected","AlternateAdmin"]') }}
     runs-on: windows-2022
     timeout-minutes: 35
     permissions:
@@ -59,4 +64,4 @@ jobs:
         shell: pwsh
         run: |
           Set-Location qa
-          .\Run.ps1
+          .\Run.ps1 -Scenario "${{ matrix.scenario }}"
