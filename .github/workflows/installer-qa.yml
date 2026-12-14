@@ -1,0 +1,62 @@
+name: Public installer QA
+run-name: Installer QA ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Unique test request ID
+        required: true
+        default: baseline
+      asset:
+        description: Draft QA bundle asset ID (0 for public baseline)
+        default: '0'
+      digest:
+        description: Expected QA bundle SHA-256
+        default: ''
+permissions: {}
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch verified input
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset }}
+          DIGEST: ${{ inputs.digest }}
+        run: |
+          if ($env:ASSET -eq '0') {
+            $url = 'https://github.com/LCA-C2PDev/C2P.PROPlus.Release.Installer/releases/download/v2026.9.6.1/C2P.PROPlus.Setup.v2026.9.6.1.exe'
+            Invoke-WebRequest $url -OutFile baseline.exe
+            if ((Get-FileHash baseline.exe).Hash -ne 'eb3d325b64f46e1021263e68f4ae46bd8e6f27164c0ab9635a073c166ebf129b') { throw 'Unexpected baseline' }
+          } else {
+            if ($env:ASSET -notmatch '^\d+$' -or $env:DIGEST -notmatch '^[a-f0-9]{64}$') { throw 'Invalid input' }
+            gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -H 'Accept: application/octet-stream' --output tests.zip
+            if ($LASTEXITCODE -or (Get-FileHash tests.zip).Hash -ne $env:DIGEST) { throw 'Bad bundle' }
+            Expand-Archive tests.zip -DestinationPath qa
+          }
+      - name: Verify Windows environment
+        shell: pwsh
+        run: |
+          Write-Host "Interactive desktop: $([Environment]::UserInteractive)"
+          Write-Host "Elevated: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator'))"
+          Get-CimInstance Win32_ComputerSystem | Select-Object UserName
+          if (Test-Path .\baseline.exe) {
+            $p = Start-Process .\baseline.exe -ArgumentList '/SP- /VERYSILENT /ALLUSERS /NORESTART /SUPPRESSMSGBOXES /LOG=baseline.log' -PassThru -Wait
+            if ($p.ExitCode) { Get-Content baseline.log -Tail 8; throw "Installer exit $($p.ExitCode)" }
+            $reg = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like '*PROPlus*')
+            $reg | Format-List PSChildName,DisplayName,DisplayVersion,InstallLocation
+            if ($reg.Count -ne 1 -or $reg[0].DisplayVersion -ne '2026.9.6.1') { throw 'Registration mismatch' }
+            $p = Start-Process $reg[0].UninstallString.Trim('"') -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+            if ($p.ExitCode -or (Test-Path $reg[0].PSPath)) { throw 'Uninstall failed' }
+          }
+      - name: Run signed candidate checks
+        if: inputs.asset != '0'
+        shell: pwsh
+        run: |
+          Set-Location qa
+          .\Run.ps1
