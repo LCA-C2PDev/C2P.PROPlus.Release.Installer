@@ -40,8 +40,8 @@ jobs:
             if ((Get-FileHash baseline.exe).Hash -ne 'eb3d325b64f46e1021263e68f4ae46bd8e6f27164c0ab9635a073c166ebf129b') { throw 'Unexpected baseline' }
           } else {
             if ($env:ASSET -notmatch '^\d+$' -or $env:DIGEST -notmatch '^[a-f0-9]{64}$') { throw 'Invalid input' }
-            gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -H 'Accept: application/octet-stream' --output tests.zip
-            if ($LASTEXITCODE -or (Get-FileHash tests.zip).Hash -ne $env:DIGEST) { throw 'Bad bundle' }
+            Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" -Headers @{ Authorization="Bearer $env:GH_TOKEN"; Accept="application/octet-stream" } -OutFile tests.zip
+            if ((Get-FileHash tests.zip).Hash -ne $env:DIGEST) { throw 'Bad bundle' }
             Expand-Archive tests.zip -DestinationPath qa
           }
       - name: Verify Windows environment
